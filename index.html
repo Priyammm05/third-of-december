@@ -516,7 +516,7 @@ function resultCard() {
   const r = ui.result; if (!r) return '';
   const me = r.mode === 'me';
   return `<div class="card col g10" id="result" style="padding:14px;border:1.5px dashed #c98a9c;border-radius:20px">
-    <div class="row between"><div style="font-weight:900;font-size:16px">${me ? 'Locked in your closet' : 'Your link is ready'}</div><div style="font-size:13px;font-weight:800;color:var(--forest)">Opens ${esc(niceDay(parseO(r.o)))}</div></div>
+    <div class="row between"><div style="font-weight:900;font-size:16px">${me ? 'Locked in your closet' : `Link for ${esc(r.to)}`}</div><div style="font-size:13px;font-weight:800;color:var(--forest)">Opens ${esc(niceDay(parseO(r.o)))}</div></div>
     <input id="linkField" readonly value="${esc(r.url)}" aria-label="Gift link" style="font-size:14px;font-weight:700;background:var(--blush)">
     <div class="grid3"><button class="btn2 dark" data-a="copyLink">${ic('copy', 16, C.snow)}Copy</button><button class="btn2" data-a="shareLink">${ic('share', 16)}Share</button><button class="btn2" data-a="qr">${ic('qr', 16)}QR</button></div>
     <div id="qrBox" style="display:none;justify-content:center"></div>
@@ -687,6 +687,7 @@ function render(scrollTop) {
   ui.knitFresh = false;
 }
 function go(v) {
+  if (v === 'styles' && draft.done && ui.view !== 'wrap' && ui.view !== 'knit') { Object.assign(draft, { t:'', n:'', h:'', done:false }); ui.result = null; saveDraft(); }
   if (v === 'knit' && ui.view !== 'knit') ui.knitFresh = true;
   if (v === 'wrap' && ui.view !== 'wrap') { const o = parseO(draft.o); ui.calY = o.getFullYear(); ui.calM = o.getMonth(); }
   ui.view = v; render(true);
@@ -804,18 +805,18 @@ const act = {
   patch: (v) => { ui.patch = ui.patch === v ? null : v; document.getElementById('kPanel').innerHTML = knitPanel(); },
   undo: () => { const s = ui.undo.pop(); if (!s) { toast('Nothing to unpick'); return; } Object.assign(draft, s); refreshKnit(false); },
   bindoff: () => { toast(`Bound off! ${warmLabel(warmth())}.`); go('wrap'); },
-  paper: (v) => { draft.w = v; saveDraft(); refreshWrapTop(); }, rib: (v) => { draft.r = +v; saveDraft(); refreshWrapTop(); },
+  paper: (v) => { draft.w = v; saveDraft(); dropResult(); refreshWrapTop(); }, rib: (v) => { draft.r = +v; saveDraft(); dropResult(); refreshWrapTop(); },
   mode: (v) => { draft.mode = v; ui.result = null; saveDraft(); render(); },
-  day: (v) => { const o = parseO(draft.o); draft.o = fmtO(new Date(ui.calY, ui.calM, +v, o.getHours(), o.getMinutes())); saveDraft(); document.getElementById('cal').innerHTML = calendar(); },
+  day: (v) => { const o = parseO(draft.o); draft.o = fmtO(new Date(ui.calY, ui.calM, +v, o.getHours(), o.getMinutes())); saveDraft(); dropResult(); document.getElementById('cal').innerHTML = calendar(); },
   cal: (v) => { const d = new Date(ui.calY, ui.calM + +v, 1); ui.calY = d.getFullYear(); ui.calM = d.getMonth(); document.getElementById('cal').innerHTML = calendar(); },
-  time: (v) => { const o = parseO(draft.o), [h, m] = v.split(':'); o.setHours(+h, +m); draft.o = fmtO(o); saveDraft(); document.getElementById('cal').innerHTML = calendar(); },
+  time: (v) => { const o = parseO(draft.o), [h, m] = v.split(':'); o.setHours(+h, +m); draft.o = fmtO(o); saveDraft(); dropResult(); document.getElementById('cal').innerHTML = calendar(); },
   wrapIt: async () => {
     if ((draft.mode === 'link' || draft.mode === 'secret' || draft.mode === 'swap') && !draft.t.trim()) { toast('Who is it for? Add a name.'); document.querySelector('[data-f="t"]')?.focus(); return; }
     if ((draft.mode === 'secret' || draft.mode === 'swap') && !draft.f.trim()) { toast('Add your name — it stays hidden until they guess.'); document.querySelector('[data-f="f"]')?.focus(); return; }
     let enc; try { enc = await seal(buildPayload()); } catch (e) { toast('Couldn’t wrap it here — this page needs https.'); return; }
     const id = gid(enc), url = linkFor(enc);
     ui.result = { enc, url, o:draft.o, mode:draft.mode, to:draft.t.trim() };
-    stats.sent++; saveStats();
+    stats.sent++; saveStats(); draft.done = true; saveDraft();
     if (draft.mode === 'me') { const c = LS.get('closet', []); if (!c.some((x) => x.id === id)) c.push({ id, enc, o:draft.o, w:draft.w, r:draft.r, label:`${(PATS.find((p) => p[0] === draft.p) || PATS[0])[1]} ${STYLE_NAME[draft.s]}` }); LS.set('closet', c); }
     if (ui.ret) LS.set('swap.' + ui.ret.id, true);
     render(); checkUnlocks(); setTimeout(() => document.getElementById('result')?.scrollIntoView({ behavior:'smooth', block:'center' }), 60);
@@ -852,6 +853,7 @@ const act = {
   futureAgain: () => { location.hash = ''; act.future('dec3'); },
   knitFor: () => { const d = ui.gift.d; draft = Object.assign(freshDraft(), { t:d.rc, f:d.a, o:d.o, mode:'secret', rv:true, h:'' }); saveDraft(); location.hash = ''; ui.view = 'styles'; render(true); toast(`Knitting for ${d.rc}. Your name stays hidden until they guess.`); }
 };
+function dropResult() { if (ui.view === 'wrap' && ui.result) { ui.result = null; const r = document.getElementById('result'); if (r) r.outerHTML = '<div class="lbl" id="result" style="text-align:center">You changed the gift — tap Wrap again for a fresh link.</div>'; } }
 function snap() { ui.undo.push({ s:draft.s, p:draft.p, b:draft.b, m:draft.m, pa:draft.pa.slice() }); if (ui.undo.length > 40) ui.undo.shift(); }
 function refreshWrapTop() {
   const [to, frm] = tagText(); document.getElementById('boxPrev').innerHTML = boxStage(draft.w, RIBS[draft.r][1], to, frm);
@@ -878,7 +880,7 @@ function placePatch(e, svg) {
 }
 document.addEventListener('input', (e) => {
   const el = e.target;
-  if (el.dataset.f) { const k = el.dataset.f; draft[k] = el.type === 'checkbox' ? el.checked : el.value; saveDraft();
+  if (el.dataset.f) { const k = el.dataset.f; draft[k] = el.type === 'checkbox' ? el.checked : el.value; saveDraft(); dropResult();
     if (ui.view === 'wrap') { const [to, frm] = tagText(); const a = document.querySelector('#boxPrev .tagTo'), b = document.querySelector('#boxPrev .tagFrom'); if (a) a.textContent = to; if (b) b.textContent = frm; } }
 });
 document.addEventListener('change', (e) => { if (e.target.dataset.a2 === 'timeIn' && e.target.value) act.time(e.target.value); });
