@@ -123,6 +123,9 @@ label.f{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:80
 <div id="toast" role="status" aria-live="polite"></div>
 <script>
 {
+/* Email delivery (EmailJS). Fill these three in from your EmailJS dashboard; the email box stays hidden until they are set.
+   receiptTemplateId is optional: a second template that tells the sender their gift went out. */
+const EMAILJS = { publicKey: '', serviceId: '', templateId: '', receiptTemplateId: '' };
 const ARTIFACT_URL = 'https://claude.ai/artifact/G9fC7e7e6gZ8HiWyB4sQPL';
 const C = { ink:'#3b0d1a', soft:'#6e2b3d', blush:'#fbe6ec', card:'#fff7f9', line:'#efc5d1', cran:'#b3263a', cranD:'#7d1426', forest:'#1f5a43', snow:'#fff8f5', must:'#e0a526', night:'#2a0a14', mid:'#1d2a4d', pink:'#f4a6bd', sky:'#7fb7e0', lilac:'#a78bd1' };
 const YARNS = [['cranberry','#b3263a'],['snow','#fff8f5'],['forest','#1f5a43'],['midnight','#1d2a4d'],['mustard','#e0a526'],['blush','#f4a6bd'],['sky','#7fb7e0'],['lilac','#a78bd1'],['oat','#d9c3a5'],['charcoal','#3a3a40']];
@@ -519,6 +522,27 @@ function calendar() {
     <div class="lbl">Opens ${esc(nice(o))} — their local time</div>
   </div>`;
 }
+const mailOn = () => !!(EMAILJS.publicKey && EMAILJS.serviceId && EMAILJS.templateId);
+const okEmail = (e) => /^[^\s@]{1,64}@[^\s@]+\.[a-z]{2,}$/i.test(e) && e.length <= 254;
+const maskEmail = (e) => { const [u, d] = e.split('@'); return u.slice(0, 1) + '•••@' + d; };
+const TEASER = { link:'Someone knitted you a sweater.', secret:'A secret admirer knitted you a sweater.', swap:'Someone wants to swap sweaters with you.', pair:'Someone knitted you a matching sweater.' };
+function mailBox(r) {
+  if (!mailOn() || r.mode === 'me') return '';
+  if (r.mailed) return `<div class="card row g10" style="padding:12px 14px;border-radius:16px;background:#e7f3ec;border-color:#bfe6cf">${ic('check', 20, C.forest, 3)}<div style="font-size:14px;font-weight:800">Sent to ${esc(maskEmail(r.mailed))}. It came from Third of December, not from you.</div></div>`;
+  return `<div class="card col g8" id="mailBox" style="padding:14px;border-radius:18px">
+    <div style="font-weight:900;font-size:15px">${r.mode === 'secret' ? 'Stay secret: email it instead' : 'Or email it to them'}</div>
+    <div class="sub" style="font-size:13px">${r.mode === 'secret' ? 'If you send the link from your own phone, they’ll know it’s you. ' : ''}We send it from Third of December, so your name and email never show.</div>
+    <label class="f">Their email<input id="mailTo" type="email" inputmode="email" autocomplete="off" placeholder="riya@example.com" maxlength="254"></label>
+    <label class="f">Your email <span style="font-weight:600;color:var(--soft)">(optional, for a receipt; they never see it)</span><input id="mailFrom" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" maxlength="254"></label>
+    <button class="btn2 dark" data-a="mailGift" id="mailBtn" style="height:52px">Email the gift</button>
+  </div>`;
+}
+let ejsP = null;
+function loadEmailJS() {
+  if (window.emailjs) return Promise.resolve(window.emailjs);
+  return ejsP || (ejsP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/@emailjs/browser@4.4.1/dist/email.min.js';
+    s.onload = () => { try { window.emailjs.init({ publicKey: EMAILJS.publicKey }); res(window.emailjs); } catch (e) { rej(e); } }; s.onerror = () => { ejsP = null; rej(new Error('load')); }; document.head.appendChild(s); }));
+}
 function resultCard() {
   const r = ui.result; if (!r) return '';
   const me = r.mode === 'me';
@@ -527,6 +551,7 @@ function resultCard() {
     <input id="linkField" readonly value="${esc(r.url)}" aria-label="Gift link" style="font-size:14px;font-weight:700;background:var(--blush)">
     <div class="grid3"><button class="btn2 dark" data-a="copyLink">${ic('copy', 16, C.snow)}Copy</button><button class="btn2" data-a="shareLink">${ic('share', 16)}Share</button><button class="btn2" data-a="qr">${ic('qr', 16)}QR</button></div>
     <div id="qrBox" style="display:none;justify-content:center"></div>
+    ${mailBox(r)}
     ${ui.ret ? `<button class="btn" data-a="openRet">Open ${esc(ui.ret.from)}’s sweater now</button>` : ''}
     <button data-a="preview" style="height:44px;border:0;background:none;font-size:15px;font-weight:900;color:var(--cran)">${me ? 'Peek at the wrapped box' : `Preview what ${esc(r.to || 'they')} see${r.to ? 's' : ''}`}</button>
     ${me ? '<div class="sub" style="font-size:13px">It’s saved on this phone. Copy the link too, so you can open it from anywhere.</div>' : ''}
@@ -847,6 +872,22 @@ const act = {
     render(); checkUnlocks(); setTimeout(() => document.getElementById('result')?.scrollIntoView({ behavior:'smooth', block:'center' }), 60);
   },
   copyLink: () => copy(ui.result.url),
+  mailGift: async () => {
+    const r = ui.result, to = (document.getElementById('mailTo').value || '').trim(), from = (document.getElementById('mailFrom').value || '').trim(), btn = document.getElementById('mailBtn');
+    if (!okEmail(to)) { toast('Add their email address'); document.getElementById('mailTo').focus(); return; }
+    if (from && !okEmail(from)) { toast('Your email looks off — or leave it empty'); document.getElementById('mailFrom').focus(); return; }
+    if (from && from.toLowerCase() === to.toLowerCase()) { toast('That’s the same email twice'); return; }
+    const log = LS.get('mailLog', []).filter((t) => Date.now() - t < 864e5);
+    if (log.length >= 5) { toast('That’s 5 emails today — copy the link instead'); return; }
+    btn.disabled = true; btn.textContent = 'Wrapping the envelope…';
+    try {
+      const ejs = await loadEmailJS(), when = nice(parseO(r.o));
+      await ejs.send(EMAILJS.serviceId, EMAILJS.templateId, { to_email: to, gift_link: r.url, open_time: when, teaser: TEASER[r.mode] || TEASER.link });
+      if (from && EMAILJS.receiptTemplateId) { try { await ejs.send(EMAILJS.serviceId, EMAILJS.receiptTemplateId, { to_email: from, gift_link: r.url, open_time: when, sent_to: maskEmail(to) }); } catch (e) {} }
+      log.push(Date.now()); LS.set('mailLog', log); r.mailed = to; track('emailed-gift', 'Emailed a gift');
+      document.getElementById('mailBox').outerHTML = mailBox(r); toast('Sent! It’s on its way.');
+    } catch (e) { btn.disabled = false; btn.textContent = 'Email the gift'; toast('Couldn’t send right now — copy the link instead'); }
+  },
   shareLink: async () => { try { await navigator.share({ title:'A sweater for you', text:'I knitted you something for the 3rd of December.', url:ui.result.url }); } catch (e) { copy(ui.result.url); } },
   qr: () => { const box = document.getElementById('qrBox'); box.style.display = 'flex';
     const make = () => { try { const q = window.qrcode(0, 'L'); q.addData(ui.result.url); q.make(); box.innerHTML = `<div style="background:#fff;padding:10px;border-radius:14px;width:220px">${q.createSvgTag({ cellSize:4, margin:0, scalable:true })}</div>`; } catch (e) { box.innerHTML = '<div class="sub">The link is too long for a QR code — copy it instead.</div>'; } };
